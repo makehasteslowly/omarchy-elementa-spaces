@@ -20,7 +20,7 @@ BarWidget {
   // continuous corners (Luminescence: a whisper of glow instead).
   component SkinGround: Canvas {
     property var skinSpec: null
-    property color accent: Color.accent
+    property color accent: Commons.Color.accent
     property real inset: 0
     property real radius: 0
     anchors.fill: parent
@@ -138,7 +138,7 @@ BarWidget {
   // down, earth and air are crossed, aether is a four-point star
   component AlchemyGlyph: Canvas {
     property string kind: "fire"
-    property color strokeColor: Color.foreground
+    property color strokeColor: Commons.Color.foreground
     property real strokeWeight: 1.4
     width: 16
     height: 16
@@ -254,8 +254,8 @@ BarWidget {
   }
   readonly property var skin: root.skinFor(root.iconStyle)
   // Card text and accents follow the skin (dark ink on the light grounds)
-  readonly property color cardText: root.skin ? Qt.color(root.skin.text) : Color.foreground
-  readonly property color cardAccent: root.skin && root.skin.accent !== "" ? Qt.color(root.skin.accent) : Color.accent
+  readonly property color cardText: root.skin ? Qt.color(root.skin.text) : Commons.Color.foreground
+  readonly property color cardAccent: root.skin && root.skin.accent !== "" ? Qt.color(root.skin.accent) : Commons.Color.accent
   readonly property real cardRadius: root.skin ? root.skin.radius : root.look.radius
   readonly property real cardInner: root.skin ? Math.max(3, root.skin.radius - 6) : root.look.inner
   // Kanji in each tradition's hand: Mincho (brush) for Godai, gothic for Wu Xing
@@ -264,7 +264,7 @@ BarWidget {
     if (!surface || surface.radius === undefined) return
     surface.radius = Qt.binding(function() { return root.cardRadius })
     // A skin paints its own ground; Theme mode takes the theme's popup color
-    surface.color = Qt.binding(function() { return root.skin ? "transparent" : Color.popups.background })
+    surface.color = Qt.binding(function() { return root.skin ? "transparent" : Commons.Color.popups.background })
   }
   function glyphFont(styleName) {
     if (styleName === "godai") return "Noto Serif CJK JP"
@@ -314,8 +314,8 @@ BarWidget {
 
   // Live bar & popup background luminance detection for automatic light/dark/colored theme contrast
   readonly property color effectiveBarBg: {
-    var fallback = Color.background || Qt.color("#101315")
-    var bg = (Color.bar && Color.bar.background !== undefined && Color.bar.background !== null) ? Color.bar.background : fallback
+    var fallback = Commons.Color.background || Qt.color("#101315")
+    var bg = (Commons.Color.bar && Commons.Color.bar.background !== undefined && Commons.Color.bar.background !== null) ? Commons.Color.bar.background : fallback
     return (bg && bg.a !== undefined && bg.a < 0.25) ? fallback : (bg || fallback)
   }
   readonly property real barLuminance: 0.2126 * root.effectiveBarBg.r + 0.7152 * root.effectiveBarBg.g + 0.0722 * root.effectiveBarBg.b
@@ -323,8 +323,8 @@ BarWidget {
 
   readonly property color effectivePopupBg: {
     if (root.skin) return Qt.color(root.skin.bg)
-    var fallback = Color.background || Qt.color("#101315")
-    var pbg = (Color.popups && Color.popups.background !== undefined && Color.popups.background !== null) ? Color.popups.background : fallback
+    var fallback = Commons.Color.background || Qt.color("#101315")
+    var pbg = (Commons.Color.popups && Commons.Color.popups.background !== undefined && Commons.Color.popups.background !== null) ? Commons.Color.popups.background : fallback
     return (pbg && pbg.a !== undefined && pbg.a < 0.25) ? fallback : (pbg || fallback)
   }
   readonly property real popupLuminance: 0.2126 * root.effectivePopupBg.r + 0.7152 * root.effectivePopupBg.g + 0.0722 * root.effectivePopupBg.b
@@ -1190,7 +1190,7 @@ BarWidget {
   }
 
   function resolveElementColor(item, forPopup, isHighlighted) {
-    if (!item) return Color.foreground
+    if (!item) return Commons.Color.foreground
     var sk = root.skinFor(item.pack || root.iconStyle)
     if (item.ink && !isHighlighted) {
       var onLightInk = forPopup ? root.isLightPopup : root.isLightBar
@@ -1202,10 +1202,10 @@ BarWidget {
 
     if (root.useThemeColors) {
       if (isHighlighted) {
-        var act = (!forPopup && Color.bar && Color.bar.active !== undefined) ? Color.bar.active : Color.accent
+        var act = (!forPopup && Commons.Color.bar && Commons.Color.bar.active !== undefined) ? Commons.Color.bar.active : Commons.Color.accent
         return act
       }
-      return (!forPopup && Color.bar && Color.bar.text !== undefined) ? Color.bar.text : Color.foreground
+      return (!forPopup && Commons.Color.bar && Commons.Color.bar.text !== undefined) ? Commons.Color.bar.text : Commons.Color.foreground
     }
 
     var hex
