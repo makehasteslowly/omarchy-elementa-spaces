@@ -314,16 +314,18 @@ BarWidget {
 
   // Live bar & popup background luminance detection for automatic light/dark/colored theme contrast
   readonly property color effectiveBarBg: {
-    var bg = (Color.bar && Color.bar.background !== undefined) ? Color.bar.background : Color.background
-    return (bg.a !== undefined && bg.a < 0.25) ? Color.background : bg
+    var fallback = Color.background || Qt.color("#101315")
+    var bg = (Color.bar && Color.bar.background !== undefined && Color.bar.background !== null) ? Color.bar.background : fallback
+    return (bg && bg.a !== undefined && bg.a < 0.25) ? fallback : (bg || fallback)
   }
   readonly property real barLuminance: 0.2126 * root.effectiveBarBg.r + 0.7152 * root.effectiveBarBg.g + 0.0722 * root.effectiveBarBg.b
   readonly property bool isLightBar: root.barLuminance > 0.48
 
   readonly property color effectivePopupBg: {
     if (root.skin) return Qt.color(root.skin.bg)
-    var pbg = (Color.popups && Color.popups.background !== undefined) ? Color.popups.background : Color.background
-    return (pbg.a !== undefined && pbg.a < 0.25) ? Color.background : pbg
+    var fallback = Color.background || Qt.color("#101315")
+    var pbg = (Color.popups && Color.popups.background !== undefined && Color.popups.background !== null) ? Color.popups.background : fallback
+    return (pbg && pbg.a !== undefined && pbg.a < 0.25) ? fallback : (pbg || fallback)
   }
   readonly property real popupLuminance: 0.2126 * root.effectivePopupBg.r + 0.7152 * root.effectivePopupBg.g + 0.0722 * root.effectivePopupBg.b
   readonly property bool isLightPopup: root.popupLuminance > 0.48
@@ -997,13 +999,27 @@ BarWidget {
     root.blocks = next
   }
 
+  // Omarchy 4.6 moved the per-monitor workspace blocks to monitors/workspaces;
+  // older releases wrote monitor-workspaces. Read the new file, fall back to the old.
+  property bool monitorBlocksFound: false
+
   FileView {
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitors/workspaces"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { root.monitorBlocksFound = true; root.readBlocks(text()) }
+    onLoadFailed: { root.monitorBlocksFound = false; legacyMonitorBlocks.reload() }
+  }
+
+  FileView {
+    id: legacyMonitorBlocks
     path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitor-workspaces"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.readBlocks(text())
-    onLoadFailed: root.readBlocks("")
+    onLoaded: if (!root.monitorBlocksFound) root.readBlocks(text())
+    onLoadFailed: if (!root.monitorBlocksFound) root.readBlocks("")
   }
 
   function blockOf(id) {
@@ -1331,7 +1347,7 @@ BarWidget {
   // Hover preview timers: quick open on hover, smooth grace period when moving pointer into preview card.
   Timer {
     id: previewOpenTimer
-    interval: 120
+    interval: 250
     repeat: false
     onTriggered: {
       if (root.showPreview && !root.pickerOpen && root.hoveredWorkspaceId > 0) {
