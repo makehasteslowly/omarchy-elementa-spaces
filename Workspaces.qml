@@ -140,19 +140,21 @@ BarWidget {
     property string kind: "fire"
     property color strokeColor: Commons.Color.foreground
     property real strokeWeight: 1.4
+    property real glyphSize: root.uniformIconSize
     width: 16
     height: 16
     antialiasing: true
     onKindChanged: requestPaint()
     onStrokeColorChanged: requestPaint()
     onStrokeWeightChanged: requestPaint()
+    onGlyphSizeChanged: requestPaint()
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
     onPaint: {
       var ctx = getContext("2d")
       ctx.reset()
       var lw = strokeWeight
-      var span = root.uniformIconSize - lw
+      var span = glyphSize - lw
       var midX = width / 2, midY = height / 2
       var left = midX - span / 2, right = midX + span / 2
       var top = midY - span / 2, bottom = midY + span / 2
@@ -1109,6 +1111,60 @@ BarWidget {
     root.dispatch("hl.dsp.window.close({ window = \"address:" + address + "\" })")
   }
 
+  // Keep alert blink state accurate when a notified window is moved to another workspace
+  function transferWindowBlink(normAddr, targetWsId) {
+    if (!normAddr) return
+    var entry = root.notifiedWindows ? root.notifiedWindows[normAddr] : null
+    if (!entry) return
+    var oldWsId = entry.wsId
+    var activeId = root.activeWorkspaceId()
+
+    var nextWin = Object.assign({}, root.notifiedWindows)
+    if (targetWsId === activeId) {
+      delete nextWin[normAddr]
+    } else {
+      nextWin[normAddr] = { wsId: targetWsId, label: entry.label }
+    }
+    root.notifiedWindows = nextWin
+
+    var nextWs = Object.assign({}, root.blinkingWorkspaces)
+    if (oldWsId && oldWsId !== targetWsId) {
+      var oldStillNotified = false
+      for (var addr in nextWin) {
+        if (nextWin[addr] && nextWin[addr].wsId === oldWsId) {
+          oldStillNotified = true
+          break
+        }
+      }
+      if (!oldStillNotified) delete nextWs[oldWsId]
+    }
+    if (targetWsId > 0 && targetWsId !== activeId && root.showNotifications) {
+      nextWs[targetWsId] = { label: entry.label, address: normAddr }
+    }
+    root.blinkingWorkspaces = nextWs
+  }
+
+  // Move a window to another workspace (silently by default so several windows
+  // can be sorted in a row; Shift+click passes follow = true to go with it)
+  function moveWindowToWorkspace(toplevelObj, targetWsId, follow) {
+    var wsId = Math.floor(Number(targetWsId))
+    if (!toplevelObj || !(wsId > 0)) return
+    var currentWsId = toplevelObj.workspace ? toplevelObj.workspace.id : -1
+    if (currentWsId === wsId) return
+    var ipc = toplevelObj.lastIpcObject
+    var address = root.normalizeAddress(toplevelObj.address || (ipc && ipc.address))
+    if (!/^0x[0-9a-f]+$/i.test(address)) return
+    var shouldFollow = Boolean(follow)
+    root.dispatch("hl.dsp.window.move({ workspace = \"" + wsId + "\", follow = " + (shouldFollow ? "true" : "false") + ", window = \"address:" + address + "\" })")
+    if (shouldFollow) {
+      root.previewOpen = false
+      root.transferWindowBlink(address, wsId)
+      root.clearWorkspaceBlink(wsId)
+    } else {
+      root.transferWindowBlink(address, wsId)
+    }
+  }
+
   // The app icon for a window class, from its desktop entry (or the icon theme)
   function appIconFor(cls) {
     var name = String(cls || "")
@@ -1172,6 +1228,12 @@ BarWidget {
       { icon: "水", glyphScale: 1.07, alchemyKind: "water",  name: "Shuǐ · Water", color: "#38BDF8", boldColor: "#0088FF", lightColor: "#0284C7", boldLightColor: "#0055D4" }
     ], "wuxing")
   })
+
+  function cssColor(spec, fallback) {
+    var m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/.exec(String(spec || "").trim())
+    if (m) return Qt.rgba(Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255, m[4] !== undefined ? Number(m[4]) : 1)
+    return fallback
+  }
 
   function relLum(c) {
     function ch(v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
@@ -1852,6 +1914,8 @@ BarWidget {
           Rectangle {
             id: winCard
             required property var modelData
+            property int hoveredTargetWsId: -1
+            property int hoveredPillWsId: -1
             readonly property var waylandToplevel: modelData ? modelData.wayland : null
             readonly property string winTitle: (modelData && modelData.title)
               ? String(modelData.title)
@@ -1863,7 +1927,21 @@ BarWidget {
             readonly property string winNotifLabel: root.windowNotificationLabel(modelData)
             readonly property bool winNotified: winNotifLabel !== ""
             readonly property string appIcon: root.appIconFor(winClass)
-            readonly property int strokeW: (winMouse.containsMouse || winActive || winNotified) ? 2 : 1
+            readonly property bool cardHovered: cardHover.hovered || pillHover.hovered || winMouse.containsMouse || pillBgMouse.containsMouse || hoveredPillWsId > 0
+            readonly property int hoveredTargetSlot: hoveredTargetWsId > 0 ? root.slotOf(hoveredTargetWsId) : -1
+            readonly property var hoveredTargetElement: hoveredTargetSlot > 0 ? root.elementForSlot(hoveredTargetSlot, root.iconStyle, true, true) : null
+            readonly property int strokeW: (cardHovered || winActive || winNotified) ? 2 : 1
+
+            onCardHoveredChanged: {
+              if (!cardHovered) {
+                hoveredTargetWsId = -1
+                hoveredPillWsId = -1
+              }
+            }
+
+            HoverHandler {
+              id: cardHover
+            }
 
             Layout.preferredWidth: previewPopup.cardThumbW
             Layout.preferredHeight: previewPopup.cardThumbH
@@ -1929,8 +2007,8 @@ BarWidget {
               anchors.bottomMargin: winCard.strokeW
               height: Style.space(24)
               color: root.isLightPopup
-                ? Qt.alpha(root.cardText, winMouse.containsMouse ? 0.14 : 0.08)
-                : (winMouse.containsMouse ? Qt.rgba(0, 0, 0, 0.65) : Qt.rgba(0, 0, 0, 0.48))
+                ? Qt.alpha(root.cardText, winCard.cardHovered ? 0.14 : 0.08)
+                : (winCard.cardHovered ? Qt.rgba(0, 0, 0, 0.65) : Qt.rgba(0, 0, 0, 0.48))
 
               RowLayout {
                 anchors.fill: parent
@@ -1939,7 +2017,7 @@ BarWidget {
                 spacing: Style.space(4)
 
                 Text {
-                  visible: winCard.winNotified
+                  visible: winCard.hoveredTargetElement === null && winCard.winNotified
                   Layout.alignment: Qt.AlignVCenter
                   textFormat: Text.PlainText
                   text: "󰂚"
@@ -1950,7 +2028,7 @@ BarWidget {
                 }
 
                 Rectangle {
-                  visible: winCard.winActive && !winCard.winNotified
+                  visible: winCard.hoveredTargetElement === null && winCard.winActive && !winCard.winNotified
                   width: 5
                   height: 5
                   radius: 2.5
@@ -1960,7 +2038,7 @@ BarWidget {
 
                 // The app's own icon, when it has one
                 Image {
-                  visible: winCard.appIcon !== "" && status === Image.Ready
+                  visible: winCard.hoveredTargetElement === null && winCard.appIcon !== "" && status === Image.Ready
                   source: winCard.appIcon
                   Layout.preferredWidth: Style.space(14)
                   Layout.preferredHeight: Style.space(14)
@@ -1973,14 +2051,29 @@ BarWidget {
                 }
 
                 Text {
+                  visible: winCard.hoveredTargetElement !== null
+                  Layout.alignment: Qt.AlignVCenter
+                  textFormat: Text.PlainText
+                  text: Commons.I18n.rightToLeft ? "←" : "→"
+                  color: winCard.hoveredTargetElement ? winCard.hoveredTargetElement.color : root.cardText
+                  font.family: root.look.font
+                  font.pixelSize: Style.font.small || 11
+                  font.bold: true
+                }
+
+                Text {
                   Layout.fillWidth: true
                   Layout.alignment: Qt.AlignVCenter
                   textFormat: Text.PlainText
-                  text: winCard.winTitle
-                  color: winCard.winNotified ? previewPopup.element.color : root.cardText
+                  text: winCard.hoveredTargetElement !== null
+                    ? strings.t("preview.moveTo").arg(winCard.hoveredTargetSlot).arg(winCard.hoveredTargetElement.name)
+                    : winCard.winTitle
+                  color: winCard.hoveredTargetElement !== null
+                    ? winCard.hoveredTargetElement.color
+                    : (winCard.winNotified ? previewPopup.element.color : root.cardText)
                   font.family: root.look.font
                   font.pixelSize: Style.font.small || 11
-                  font.bold: winCard.winNotified
+                  font.bold: winCard.hoveredTargetElement !== null || winCard.winNotified
                   elide: Text.ElideRight
                 }
               }
@@ -1994,13 +2087,15 @@ BarWidget {
               radius: winCard.radius
               color: "transparent"
               border.width: winCard.strokeW
-              border.color: winMouse.containsMouse
-                ? previewPopup.element.color
-                : (winCard.winNotified
-                  ? Qt.alpha(Qt.color(previewPopup.element.color), root.blinkAlpha)
-                  : (winCard.winActive
-                    ? Qt.alpha(Qt.color(previewPopup.element.color), 0.78)
-                    : Qt.alpha(root.cardText, 0.18)))
+              border.color: winCard.hoveredTargetElement !== null
+                ? winCard.hoveredTargetElement.color
+                : (winCard.cardHovered
+                  ? previewPopup.element.color
+                  : (winCard.winNotified
+                    ? Qt.alpha(Qt.color(previewPopup.element.color), root.blinkAlpha)
+                    : (winCard.winActive
+                      ? Qt.alpha(Qt.color(previewPopup.element.color), 0.78)
+                      : Qt.alpha(root.cardText, 0.18))))
             }
 
             MouseArea {
@@ -2012,6 +2107,189 @@ BarWidget {
               onClicked: function(mouse) {
                 if (mouse.button === Qt.MiddleButton) root.closeWindow(winCard.modelData)
                 else root.focusWindow(winCard.modelData, previewPopup.wsId)
+              }
+            }
+
+            // Hover element pill: click any workspace symbol to send this window there
+            // silently (Shift+click to follow it).
+            Rectangle {
+              id: movePill
+              z: 15
+              readonly property int btnGap: 2
+              readonly property int padX: 5
+              readonly property int padY: 3
+              readonly property int minBtnW: 12
+              // Room inside the card for the buttons; the pill never grows past it
+              readonly property real availW: winCard.width - winCard.strokeW * 2 - Style.space(12) - padX * 2
+              readonly property int maxFit: Math.max(2, Math.floor((availW + btnGap) / (minBtnW + btnGap)))
+              readonly property var allIds: root.workspaceIds()
+              // On a narrow card with many workspaces, drop the window's own
+              // workspace first (it is not a target), then the last guests
+              readonly property var targetIds: allIds.length <= maxFit
+                ? allIds
+                : allIds.filter(function(id) { return id !== previewPopup.wsId }).slice(0, maxFit)
+              readonly property int btnW: Math.max(minBtnW, Math.min(22, Math.floor((availW - Math.max(0, targetIds.length - 1) * btnGap) / Math.max(1, targetIds.length))))
+              readonly property int btnH: 20
+              readonly property real glyphSize: btnW < 16 ? 8.5 : (btnW < 20 ? 9.5 : 11)
+              readonly property bool shown: winCard.cardHovered && targetIds.length > 1
+
+              anchors.top: parent.top
+              anchors.topMargin: winCard.strokeW + Style.space(6)
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: pillRow.implicitWidth + padX * 2
+              height: btnH + padY * 2
+              radius: root.iconStyle === "elements" ? height / 2 : root.cardInner
+              color: Qt.alpha(root.effectivePopupBg, 0.94)
+              border.width: 1
+              border.color: root.skin
+                ? (root.skin.hairline !== "" ? root.cssColor(root.skin.hairline, Qt.alpha(root.cardText, 0.25)) : Qt.alpha(previewPopup.element.color, 0.55))
+                : Qt.alpha(root.cardText, 0.22)
+              visible: opacity > 0.01
+              opacity: shown ? 1.0 : 0.0
+              scale: shown ? 1.0 : 0.96
+
+              HoverHandler {
+                id: pillHover
+              }
+
+              Behavior on opacity {
+                NumberAnimation {
+                  duration: root.look.duration === 0 ? 0 : Style.duration(movePill.shown ? 150 : 100)
+                  easing.type: root.look.easing === Easing.Linear ? Easing.Linear : Easing.OutCubic
+                }
+              }
+              Behavior on scale {
+                NumberAnimation {
+                  duration: root.look.duration === 0 ? 0 : Style.duration(movePill.shown ? 150 : 100)
+                  easing.type: root.look.easing === Easing.Linear ? Easing.Linear : Easing.OutCubic
+                }
+              }
+
+              // Absorb stray clicks on the pill frame so they never focus the window behind it
+              MouseArea {
+                id: pillBgMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+              }
+
+              Row {
+                id: pillRow
+                anchors.centerIn: parent
+                spacing: movePill.btnGap
+
+                Repeater {
+                  model: movePill.targetIds
+
+                  Item {
+                    id: moveBtn
+                    required property int modelData
+                    readonly property int wsId: modelData
+                    readonly property int slot: root.slotOf(wsId)
+                    readonly property bool isCurrent: wsId === previewPopup.wsId
+                    readonly property bool hovered: !isCurrent && moveBtnMouse.containsMouse
+                    readonly property var element: root.elementForSlot(slot, root.iconStyle, true, hovered || isCurrent)
+                    readonly property bool useAlchemy: root.iconStyle === "alchemy"
+                    readonly property bool isCjk: root.iconStyle === "godai" || root.iconStyle === "wuxing"
+
+                    width: movePill.btnW
+                    height: movePill.btnH
+
+                    Rectangle {
+                      anchors.fill: parent
+                      radius: root.iconStyle === "elements" ? height / 2 : Math.max(0, movePill.radius - 2)
+                      color: moveBtn.hovered
+                        ? Qt.alpha(Qt.color(moveBtn.element.color), root.isLightPopup ? 0.18 : 0.24)
+                        : (moveBtn.isCurrent ? Qt.alpha(root.cardText, 0.08) : "transparent")
+
+                      Behavior on color {
+                        ColorAnimation { duration: root.look.duration === 0 ? 0 : Style.duration(110) }
+                      }
+                    }
+
+                    Text {
+                      id: glyphMove
+                      visible: !moveBtn.useAlchemy
+                      anchors.centerIn: parent
+                      anchors.verticalCenterOffset: moveBtn.isCurrent ? -1 : 0
+                      textFormat: Text.PlainText
+                      text: moveBtn.element.icon
+                      color: moveBtn.element.color
+                      opacity: moveBtn.isCurrent ? 0.42 : (moveBtn.hovered ? 1.0 : 0.80)
+                      font.family: root.glyphFont(root.iconStyle)
+                      font.weight: moveBtn.isCjk ? Font.DemiBold : Font.Normal
+                      font.pixelSize: Math.round(movePill.glyphSize * moveBtn.element.glyphScale)
+                      anchors.horizontalCenterOffset: root.iconStyle === "elements" ? root.inkShift(inkMove, font.pixelSize) : 0
+                      renderType: Text.CurveRendering
+                      horizontalAlignment: Text.AlignHCenter
+                      verticalAlignment: Text.AlignVCenter
+                      scale: moveBtnMouse.pressed && !moveBtn.isCurrent ? 0.90 : (moveBtn.hovered ? 1.12 : 1.0)
+                      Behavior on scale {
+                        NumberAnimation {
+                          duration: root.look.duration === 0 ? 0 : Style.duration(120)
+                          easing.type: root.look.easing === Easing.Linear ? Easing.Linear : Easing.OutCubic
+                        }
+                      }
+                      TextMetrics { id: inkMove; text: glyphMove.text; font.family: glyphMove.font.family; font.weight: glyphMove.font.weight; font.pixelSize: 200 }
+                    }
+
+                    AlchemyGlyph {
+                      visible: moveBtn.useAlchemy
+                      anchors.centerIn: parent
+                      anchors.verticalCenterOffset: moveBtn.isCurrent ? -1 : 0
+                      width: movePill.btnW
+                      height: movePill.btnH
+                      glyphSize: movePill.glyphSize
+                      kind: moveBtn.element.alchemyKind
+                      strokeColor: moveBtn.element.color
+                      strokeWeight: root.useBoldColors ? 1.55 : 1.3
+                      opacity: moveBtn.isCurrent ? 0.42 : (moveBtn.hovered ? 1.0 : 0.80)
+                      scale: moveBtnMouse.pressed && !moveBtn.isCurrent ? 0.90 : (moveBtn.hovered ? 1.12 : 1.0)
+                      Behavior on scale {
+                        NumberAnimation {
+                          duration: root.look.duration === 0 ? 0 : Style.duration(120)
+                          easing.type: root.look.easing === Easing.Linear ? Easing.Linear : Easing.OutCubic
+                        }
+                      }
+                    }
+
+                    // Subtle marker under the workspace this window already belongs to
+                    Rectangle {
+                      visible: moveBtn.isCurrent
+                      width: 3
+                      height: 3
+                      radius: 1.5
+                      color: moveBtn.element.color
+                      opacity: 0.75
+                      anchors.horizontalCenter: parent.horizontalCenter
+                      anchors.bottom: parent.bottom
+                      anchors.bottomMargin: 1
+                    }
+
+                    MouseArea {
+                      id: moveBtnMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: moveBtn.isCurrent ? Qt.ArrowCursor : Qt.PointingHandCursor
+                      onContainsMouseChanged: {
+                        if (containsMouse) {
+                          winCard.hoveredPillWsId = moveBtn.wsId
+                          if (!moveBtn.isCurrent) winCard.hoveredTargetWsId = moveBtn.wsId
+                        } else {
+                          if (winCard.hoveredPillWsId === moveBtn.wsId) winCard.hoveredPillWsId = -1
+                          if (winCard.hoveredTargetWsId === moveBtn.wsId) winCard.hoveredTargetWsId = -1
+                        }
+                      }
+                      onClicked: function(mouse) {
+                        if (moveBtn.isCurrent) return
+                        var follow = Boolean(mouse.modifiers & Qt.ShiftModifier)
+                        winCard.hoveredTargetWsId = -1
+                        winCard.hoveredPillWsId = -1
+                        root.moveWindowToWorkspace(winCard.modelData, moveBtn.wsId, follow)
+                      }
+                    }
+                  }
+                }
               }
             }
           }

@@ -233,13 +233,105 @@ eq(inkShift(metrics(0, 214, 120), 13), -3, "ink 47 px right of center at 200 px 
 eq(inkShift(metrics(-40, 140, 100), 12), 1, "ink 20 px left of center at 200 px -> 1 px right at 12 px")
 eq(inkShift(metrics(0, 10, 0), 12), 0, "no advance -> no shift")
 eq(inkShift(null, 12), 0, "no metrics -> no shift")
-// All three renderers use it, in the Elemental tradition only, measured at 200 px
-for (const [id, metricsId] of [["glyphBar", "inkBar"], ["glyphHead", "inkHead"], ["glyphMenu", "inkMenu"]]) {
+// All four renderers use it, in the Elemental tradition only, measured at 200 px
+for (const [id, metricsId] of [["glyphBar", "inkBar"], ["glyphHead", "inkHead"], ["glyphMenu", "inkMenu"], ["glyphMove", "inkMove"]]) {
   ok(qml.includes(`TextMetrics { id: ${metricsId}; text: ${id}.text; font.family: ${id}.font.family; font.weight: ${id}.font.weight; font.pixelSize: 200 }`),
     `${id} is measured by ${metricsId} in its own font, at 200 px`)
   ok(new RegExp(`=== "elements" \\? root\\.inkShift\\(${metricsId}, font\\.pixelSize\\) : 0`).test(qml), `${id} is ink-centered in Elemental only`)
 }
 ok(!/\bdx:\s*-?\d/.test(qml), "no hand-tuned per-glyph offsets left")
+
+// =========================================================================
+// Moving windows between workspaces (hover element pill)
+const M = {
+  dispatches: [],
+  cleared: [],
+  previewOpen: true,
+  showNotifications: true,
+  active: 1,
+  blinkingWorkspaces: {},
+  notifiedWindows: {},
+  activeWorkspaceId() { return this.active },
+  dispatch(expr) { this.dispatches.push(expr) },
+  clearWorkspaceBlink(wsId) { this.cleared.push(wsId); delete this.blinkingWorkspaces[wsId] }
+}
+const mctx = { root: M, Qt, Util: ctx.Util }
+M.normalizeAddress = fn("normalizeAddress", mctx)
+M.transferWindowBlink = fn("transferWindowBlink", mctx)
+const moveWindow = fn("moveWindowToWorkspace", mctx)
+
+// Silent move (default): keeps preview open, follow = false
+moveWindow({ address: "55aa12", workspace: { id: 1 } }, 3, false)
+eq(M.dispatches, ['hl.dsp.window.move({ workspace = "3", follow = false, window = "address:0x55aa12" })'], "silent move dispatches follow=false")
+eq(M.previewOpen, true, "silent move keeps the preview open")
+
+// Follow move (Shift+click): closes preview, follow = true, clears target blink
+M.dispatches = []; M.cleared = []
+moveWindow({ address: "0x55aa12", workspace: { id: 1 } }, 4, true)
+eq(M.dispatches, ['hl.dsp.window.move({ workspace = "4", follow = true, window = "address:0x55aa12" })'], "follow move dispatches follow=true")
+eq(M.previewOpen, false, "follow move closes the preview")
+eq(M.cleared, [4], "follow move clears target workspace blink")
+
+// No-ops and input validation (reject same workspace, invalid wsId, or malformed address)
+M.dispatches = []
+moveWindow({ address: "0x55aa12", workspace: { id: 2 } }, 2, false)
+moveWindow({ address: "0x55aa12", workspace: { id: 2 } }, 0, false)
+moveWindow({ address: "0x55aa12; rm -rf /", workspace: { id: 2 } }, 3, false)
+moveWindow(null, 3, false)
+eq(M.dispatches, [], "same workspace, bad id, bad address, or null window dispatch nothing")
+
+// Moving a blinking window transfers or clears its alert cleanly
+M.active = 1
+M.blinkingWorkspaces = { 2: { label: "Discord", address: "0xaaa" } }
+M.notifiedWindows = { "0xaaa": { wsId: 2, label: "Discord" } }
+M.dispatches = []
+moveWindow({ address: "0xaaa", workspace: { id: 2 } }, 4, false)
+eq(M.blinkingWorkspaces[2], undefined, "old workspace stops blinking when its only notified window leaves")
+eq(M.blinkingWorkspaces[4], { label: "Discord", address: "0xaaa" }, "destination workspace inherits the blink")
+eq(M.notifiedWindows["0xaaa"], { wsId: 4, label: "Discord" }, "notified window tracks its new workspace")
+
+// Moving a blinking window onto the active workspace clears its alert
+moveWindow({ address: "0xaaa", workspace: { id: 4 } }, 1, false)
+eq(M.blinkingWorkspaces[4], undefined, "old workspace stops blinking after moving window to active workspace")
+eq(M.blinkingWorkspaces[1], undefined, "active workspace does not blink")
+eq(M.notifiedWindows["0xaaa"], undefined, "window alert clears on active workspace")
+
+// Moving one of two blinking windows keeps the old workspace blinking
+M.blinkingWorkspaces = { 2: { label: "Slack", address: "0x111" } }
+M.notifiedWindows = { "0x111": { wsId: 2, label: "Slack" }, "0x222": { wsId: 2, label: "Mail" } }
+moveWindow({ address: "0x111", workspace: { id: 2 } }, 3, false)
+ok(Boolean(M.blinkingWorkspaces[2]), "old workspace stays blinking while another notified window remains")
+eq(M.blinkingWorkspaces[3], { label: "Slack", address: "0x111" }, "new workspace also blinks")
+
+// The move pill always fits inside its card (narrowest card 140 px, up to 15 workspaces)
+ok(qml.includes("readonly property int maxFit: Math.max(2, Math.floor((availW + btnGap) / (minBtnW + btnGap)))"), "move pill caps its buttons to what fits")
+ok(qml.includes("width: pillRow.implicitWidth + padX * 2"), "move pill width follows its buttons")
+{
+  let worst = 0
+  for (let cardW = 140; cardW <= 600; cardW += 2) {
+    for (let n = 1; n <= 15; n++) {
+      const strokeW = 2, inset = 12, padX = 5, gap = 2, minBtnW = 12
+      const availW = cardW - strokeW * 2 - inset - padX * 2
+      const maxFit = Math.max(2, Math.floor((availW + gap) / (minBtnW + gap)))
+      const shownN = n <= maxFit ? n : Math.min(maxFit, n - 1)
+      const btnW = Math.max(minBtnW, Math.min(22, Math.floor((availW - Math.max(0, shownN - 1) * gap) / Math.max(1, shownN))))
+      const pillW = shownN * btnW + (shownN - 1) * gap + padX * 2
+      worst = Math.max(worst, pillW - (cardW - strokeW * 2))
+    }
+  }
+  ok(worst <= 0, `move pill never wider than its card (worst overflow ${worst} px)`)
+}
+
+// CSS rgba() -> Qt.rgba() color helper (for QML Rectangle border.color from skin hairlines)
+const cssColor = fn("cssColor", ctx)
+const fallbackC = hex("#112233")
+const parsedRgba = cssColor("rgba(150, 112, 30, 0.45)", fallbackC)
+ok(Math.abs(parsedRgba.r - 150 / 255) < 0.001 && Math.abs(parsedRgba.g - 112 / 255) < 0.001 && Math.abs(parsedRgba.b - 30 / 255) < 0.001 && Math.abs(parsedRgba.a - 0.45) < 0.001,
+  "cssColor parses Canvas rgba() into Qt.rgba()")
+eq(cssColor("", fallbackC), fallbackC, "cssColor returns fallback for empty string")
+
+// Qt 6.12 marketplace safety: never use unqualified Color.*
+ok(!/(?<![.\w])Color\./.test(qml), "all theme colors are qualified as Commons.Color.*")
 
 ok(!qml.includes("TMP-TEST"), "no TMP-TEST hook left in Workspaces.qml")
 

@@ -52,7 +52,7 @@ When you switch, the dot grows into the bar, in the tradition's own motion.
 
 ## The preview
 
-Hover an element and a card opens with live thumbnails of that workspace's windows and their titles. A short line on the card's top edge points to the element it belongs to. Each window shows its app's icon and title. Click a window to go straight to it, or middle-click it to close it (politely, like Super+W); click an empty workspace's card to go there. Choose **S**, **M**, **L** or **XL** (a share of your screen's width: 17, 22, 28 or 34%, so they suit any resolution), or turn the preview **Off** (the element then shows a plain tooltip). **Windows** sets how many it shows: **Auto** fits as many as your screen allows at that size (up to 9: smaller previews show more windows), or pick 2, 4, 6 or 9; the rest are counted as "+N more".
+Hover an element and a card opens with live thumbnails of that workspace's windows and their titles. A short line on the card's top edge points to the element it belongs to. Each window shows its app's icon and title. Click a window to go straight to it, middle-click it to close it (politely, like Super+W), or hover a window card and click any element in the top pill to send it to that workspace (silently, so you can sort several windows in a row; **Shift+click** to follow it there). Click an empty workspace's card to go there. Choose **S**, **M**, **L** or **XL** (a share of your screen's width: 17, 22, 28 or 34%, so they suit any resolution), or turn the preview **Off** (the element then shows a plain tooltip). **Windows** sets how many it shows: **Auto** fits as many as your screen allows at that size (up to 9: smaller previews show more windows), or pick 2, 4, 6 or 9; the rest are counted as "+N more".
 
 ## Alert blink
 
